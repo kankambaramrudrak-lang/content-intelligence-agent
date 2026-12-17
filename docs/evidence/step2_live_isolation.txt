@@ -1,0 +1,10 @@
+create_bank twice on same id: second call succeeded=True
+own canary recall saas: results=1, literal_canary_found=True
+own canary recall fitness: results=1, literal_canary_found=True
+own canary recall retail: results=1, literal_canary_found=True
+seconds until own canary recallable: {'saas': 0.98, 'fitness': 1.08, 'retail': 0.98}
+ordered cross-brand pairs passed: 6/6
+cross-agency registry check passed
+wrong-tag result counts for strict modes: {'any_strict': 0, 'all_strict': 0}
+.
+1 passed, 36 deselected in 26.28s
