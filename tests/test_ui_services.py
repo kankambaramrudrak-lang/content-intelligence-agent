@@ -303,3 +303,61 @@ def test_service_wrappers_resolve_module_factories_at_call_time(
     assert res.memory_status == "available"
     refl = run_brand_reflection(registry, "growthcraft", "saas", settings=settings)
     assert refl.ok
+
+
+def test_csv_template_is_valid_against_validate_csv(tmp_path: Path) -> None:
+    from cia.data.validate import validate_csv
+    from cia.ui.services import build_csv_template
+
+    template = build_csv_template()
+    result = validate_csv(template, "content_template.csv", expected_brand_id="growthcraft-saas")
+    assert result.ok
+    assert len(result.rows) == 1
+    assert result.rows[0].brand_id == "growthcraft-saas"
+
+
+def test_provenance_and_retain_status_are_isolated_per_brand(tmp_path: Path) -> None:
+    from cia.ui.state import (
+        DataProvenance,
+        get_brand_provenance,
+        get_brand_retain_status,
+        set_brand_retain_status,
+    )
+
+    state: dict = {}
+    init_session_state(state)
+    assert get_brand_provenance(state, "growthcraft", "saas").kind == "none"
+
+    post = PostRecord(
+        post_id="c1",
+        platform="linkedin",
+        published_date=date(2026, 2, 1),
+        caption="Client launch",
+        content_format="carousel",
+        brand_id="growthcraft-saas",
+    )
+    set_brand_posts(
+        state,
+        "growthcraft",
+        "saas",
+        (post,),
+        provenance=DataProvenance(
+            kind="uploaded_csv",
+            label="Uploaded Client CSV: client.csv",
+            filename="client.csv",
+            row_count=1,
+            loaded_at_utc="2026-12-17 12:00:00 UTC",
+        ),
+    )
+    set_brand_retain_status(
+        state,
+        "growthcraft",
+        "saas",
+        ok=True,
+        message="Retained 1 post.",
+    )
+
+    assert get_brand_provenance(state, "growthcraft", "saas").kind == "uploaded_csv"
+    assert get_brand_provenance(state, "growthcraft", "fitness").kind == "none"
+    assert get_brand_retain_status(state, "growthcraft", "saas") is not None
+    assert get_brand_retain_status(state, "growthcraft", "fitness") is None

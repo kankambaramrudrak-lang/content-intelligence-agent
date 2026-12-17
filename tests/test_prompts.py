@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from cia.agent.prompts import MAX_REQUEST_CHARS, MAX_PROMPT_CHARS, build_user_prompt, redact_untrusted_text
+from cia.agent.prompts import SYSTEM_PROMPT
 
 
 def test_prompt_redacts_credential_shaped_text_and_removes_controls():
@@ -52,3 +53,8 @@ def test_prompt_caps_request_and_total_size():
 
     assert len(json.loads(prompt)["request"]) == MAX_REQUEST_CHARS
     assert len(prompt) <= MAX_PROMPT_CHARS
+
+
+def test_strategist_prompt_separates_topic_frequency_from_performance():
+    assert "Frequency alone does not establish that a topic is overused or saturated" in SYSTEM_PROMPT
+    assert "at least five supporting posts" in SYSTEM_PROMPT

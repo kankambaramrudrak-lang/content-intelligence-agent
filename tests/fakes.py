@@ -10,6 +10,7 @@ class FakeHindsight:
         self.calls: dict[str, list[dict]] = {}
         self.failures: dict[str, int] = {}
         self.recall_results = []
+        self.reflect_response = None
         self.closed = False
 
     def _call(self, name: str, kwargs: dict):
@@ -36,9 +37,19 @@ class FakeHindsight:
 
     def reflect(self, **kwargs):
         self._call("reflect", kwargs)
+        if self.reflect_response is not None:
+            return self.reflect_response
+        active_tags = kwargs.get("tags", [])
         return SimpleNamespace(
             text="A short reflection.",
-            based_on=SimpleNamespace(memories=[1, 2], mental_models=[], directives=[]),
+            based_on=SimpleNamespace(
+                memories=[
+                    result("reflect-1", "Brand memory one.", tags=active_tags),
+                    result("reflect-2", "Brand memory two.", tags=active_tags),
+                ],
+                mental_models=[],
+                directives=[],
+            ),
         )
 
     def delete_bank(self, **kwargs):

@@ -43,6 +43,51 @@ def test_recall_and_reflect_use_strict_active_brand_filter(tmp_path, brand):
     assert fake.calls["recall"][0]["tags_match"] == "all_strict"
     assert fake.calls["reflect"][0]["tags"] == [f"brand:{brand.brand_id}"]
     assert fake.calls["reflect"][0]["tags_match"] == "all_strict"
+    assert fake.calls["reflect"][0]["include_facts"] is True
+    assert "topic frequency" in fake.calls["reflect"][0]["query"]
+    assert "at least five supporting posts" in fake.calls["reflect"][0]["query"]
+
+
+def test_reflect_counts_only_active_brand_memory_facts_and_warns_on_foreign(tmp_path, brand, caplog):
+    store, fake, activity = make_store(tmp_path, brand)
+    active_tag = f"brand:{brand.brand_id}"
+    fake.reflect_response = type("Response", (), {
+        "text": "A reflection.",
+        "based_on": type("BasedOn", (), {
+            "memories": [
+                result("active-1", tags=[active_tag]),
+                result("active-2", tags=[active_tag]),
+                result("foreign-secret-id", "Private foreign memory.", tags=["brand:otheragency-retail"]),
+            ],
+            "mental_models": [object()],
+            "directives": [object()],
+        })(),
+    })()
+
+    with caplog.at_level("WARNING", logger="cia.memory.store"):
+        reflected = store.reflect(brand, "patterns")
+
+    assert reflected.based_on_count == 2
+    assert "without the active brand tag" in caplog.text
+    assert "foreign-secret-id" not in caplog.text
+    assert "Private foreign memory" not in caplog.text
+    security = [event for event in activity.for_brand(brand.brand_id) if event.op == "security"]
+    assert len(security) == 1
+    assert security[0].count == 1
+    assert "foreign-secret-id" not in security[0].summary
+    assert fake.calls["reflect"][0]["tags"] == [active_tag]
+    assert fake.calls["reflect"][0]["tags_match"] == "all_strict"
+
+
+def test_reflect_count_is_unavailable_when_based_on_is_missing(tmp_path, brand):
+    store, fake, activity = make_store(tmp_path, brand)
+    fake.reflect_response = type("Response", (), {"text": "A reflection.", "based_on": None})()
+
+    reflected = store.reflect(brand, "patterns")
+
+    assert reflected.based_on_count is None
+    completed = [event for event in activity.for_brand(brand.brand_id) if event.op == "reflect"][-1]
+    assert completed.count is None
 
 
 def test_recall_drops_wrong_tagged_item_and_records_security_event(tmp_path, brand):

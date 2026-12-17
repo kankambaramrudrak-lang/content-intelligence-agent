@@ -172,3 +172,28 @@ def test_provider_failures_render_gracefully(monkeypatch: pytest.MonkeyPatch, tm
     refl_btn.click().run()
     assert not at.exception
     assert any("memory service unavailable" in str(err.value).lower() for err in at.error)
+
+
+def test_provenance_labels_and_retain_status_persist_across_brand_switches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    at = AppTest.from_file(_APP_PATH, default_timeout=10).run()
+    at.text_input[0].set_value("gc-demo-pass")
+    at.button[0].click().run()
+
+    # Fresh session explicitly shows NO DATASET LOADED.
+    assert "DATA SOURCE: NO DATASET LOADED" in _all_text(at)
+
+    # Loading bundled demo data explicitly labels SYNTHETIC DEMO DATA.
+    load_btn = next(btn for btn in at.sidebar.button if "Load Bundled Demo Data" in btn.label)
+    load_btn.click().run()
+    text_saas = _all_text(at)
+    assert "DATA SOURCE: SYNTHETIC DEMO DATA" in text_saas
+    assert "saas.csv" in text_saas
+
+    # Switching to Fitness resets provenance indicator to NO DATASET LOADED.
+    at.sidebar.radio[0].set_value("fitness").run()
+    text_fitness = _all_text(at)
+    assert "DATA SOURCE: NO DATASET LOADED" in text_fitness
+    assert "saas.csv" not in text_fitness

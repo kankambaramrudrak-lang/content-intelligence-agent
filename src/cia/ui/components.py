@@ -14,6 +14,7 @@ from cia.data.schema import PostRecord, ValidationResult
 from cia.memory.activity import ActivityEvent
 from cia.memory.store import ReflectResult
 from cia.ui.services import DashboardSummary
+from cia.ui.state import DataProvenance
 from cia.ui.styles import BrandTheme
 
 
@@ -54,6 +55,39 @@ def render_kpi_strip(
             else "Reflection not run yet"
         )
         st.metric("Hindsight Memory", memory_status.title(), delta=refl_note, delta_color="off")
+
+
+def render_provenance_banner(provenance: DataProvenance) -> None:
+    """Display an unmistakable, persistent data-source indicator for the active brand."""
+    if provenance.kind == "synthetic_demo":
+        filename = html.escape(provenance.filename or "demo.csv")
+        loaded_at = html.escape(provenance.loaded_at_utc or "this session")
+        st.markdown(
+            "<div class='cia-provenance cia-provenance-demo'>"
+            "<strong>DATA SOURCE: SYNTHETIC DEMO DATA</strong> — "
+            f"Loaded from <code>{filename}</code> ({provenance.row_count} rows, {loaded_at}). "
+            "Demonstration dataset only, not real client data."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    elif provenance.kind == "uploaded_csv":
+        filename = html.escape(provenance.filename or "uploaded.csv")
+        loaded_at = html.escape(provenance.loaded_at_utc or "this session")
+        st.markdown(
+            "<div class='cia-provenance cia-provenance-uploaded'>"
+            "<strong>DATA SOURCE: UPLOADED CLIENT CSV</strong> — "
+            f"File: <code>{filename}</code> · {provenance.row_count} validated rows · Loaded {loaded_at}."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            "<div class='cia-provenance cia-provenance-none'>"
+            "<strong>DATA SOURCE: NO DATASET LOADED</strong> — "
+            "Upload a client CSV in <strong>3. Upload &amp; Validation</strong> or load a synthetic demo dataset in the sidebar."
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
 
 def render_recommendation_card(rec: Recommendation) -> None:

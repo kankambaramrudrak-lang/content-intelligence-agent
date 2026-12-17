@@ -54,8 +54,16 @@ class MemoryItem:
 @dataclass(frozen=True)
 class ReflectResult:
     text: str
-    based_on_count: int
+    based_on_count: int | None
     ok: bool
+
+
+_REFLECTION_QUALITY_GUIDANCE = (
+    "Keep topic frequency (how often a topic appears) separate from performance (measured results). "
+    "Frequency alone does not show that a topic is overused or saturated. Avoid strong conclusions "
+    "unless at least five supporting posts are available; when evidence or metrics are missing, "
+    "state that limitation.\n\nRequested reflection:\n"
+)
 
 
 class MemoryStore:
@@ -272,10 +280,11 @@ class MemoryStore:
             try:
                 response = self._get_client().reflect(
                     bank_id=ctx.bank_id,
-                    query=query,
+                    query=f"{_REFLECTION_QUALITY_GUIDANCE}{query}",
                     budget=budget,
                     tags=[f"brand:{ctx.brand_id}"],
                     tags_match="all_strict",
+                    include_facts=True,
                 )
                 break
             except Exception as exc:
@@ -297,11 +306,32 @@ class MemoryStore:
             self._event(ctx, "reflect", "Memory reflection failed", ok=False)
             raise MemoryUnavailable() from None
         based_on = getattr(response, "based_on", None)
-        based_on_count = 0
+        based_on_count: int | None = None
+        dropped_facts = 0
         if based_on is not None:
-            based_on_count = sum(
-                len(getattr(based_on, key, None) or [])
-                for key in ("memories", "mental_models", "directives")
+            active_tag = f"brand:{ctx.brand_id}"
+            memories = getattr(based_on, "memories", None) or []
+            based_on_count = 0
+            for fact in memories:
+                tags = getattr(fact, "tags", None) or []
+                if active_tag not in tags:
+                    dropped_facts += 1
+                    continue
+                based_on_count += 1
+        if dropped_facts:
+            # Keep both the server log and the activity record free of foreign text or IDs.
+            logger.warning(
+                "Hindsight reflect returned %s fact(s) without the active brand tag for brand=%s; facts excluded",
+                dropped_facts,
+                ctx.brand_id,
+            )
+            self._event(
+                ctx,
+                "security",
+                "Dropped reflection facts without the active brand tag",
+                count=dropped_facts,
+                ok=False,
+                detail={"reason": "post-reflect tag check"},
             )
         result = ReflectResult(text=str(response.text), based_on_count=based_on_count, ok=True)
         self._event(ctx, "reflect", "Brand reflection completed", count=based_on_count)

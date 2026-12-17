@@ -22,10 +22,12 @@ from cia.ui.components import (  # noqa: E402
     render_kpi_strip,
     render_memory_panel,
     render_performance_dashboard,
+    render_provenance_banner,
     render_strategist_results,
     render_validation_report,
 )
 from cia.ui.services import (  # noqa: E402
+    build_csv_template,
     build_dashboard_summary,
     has_bundled_demo,
     load_bundled_demo,
@@ -39,17 +41,22 @@ from cia.ui.state import (  # noqa: E402
     ACTIVE_BRAND_SLUG,
     AUTH_AGENCY_ID,
     AUTH_AGENCY_NAME,
-    BRAND_VALIDATION,
+    DataProvenance,
     clear_session_state,
     get_activity_log,
     get_brand_posts,
+    get_brand_provenance,
     get_brand_reflection,
+    get_brand_retain_status,
     get_brand_strategy,
     init_session_state,
     set_authenticated_agency,
     set_brand_posts,
     set_brand_reflection,
+    set_brand_retain_status,
     set_brand_strategy,
+    set_brand_validation,
+    utc_timestamp_label,
 )
 from cia.ui.styles import build_dashboard_css, get_brand_theme  # noqa: E402
 
@@ -147,8 +154,10 @@ def main() -> None:
 
     activity_log = get_activity_log(st.session_state)
     posts = get_brand_posts(st.session_state, ctx.agency_id, ctx.brand_slug)
+    provenance = get_brand_provenance(st.session_state, ctx.agency_id, ctx.brand_slug)
     strategy_result = get_brand_strategy(st.session_state, ctx.agency_id, ctx.brand_slug)
     reflection = get_brand_reflection(st.session_state, ctx.agency_id, ctx.brand_slug)
+    retain_status = get_brand_retain_status(st.session_state, ctx.agency_id, ctx.brand_slug)
 
     with st.sidebar:
         st.markdown(f"### {agency_name}")
@@ -174,8 +183,20 @@ def main() -> None:
                     st.error(str(exc))
                 else:
                     if demo_result.ok:
-                        set_brand_posts(st.session_state, ctx.agency_id, ctx.brand_slug, demo_result.rows)
-                        st.toast(f"Loaded {len(demo_result.rows)} validated {theme.display_name} demo posts.")
+                        set_brand_posts(
+                            st.session_state,
+                            ctx.agency_id,
+                            ctx.brand_slug,
+                            demo_result.rows,
+                            provenance=DataProvenance(
+                                kind="synthetic_demo",
+                                label=f"Synthetic Demo Dataset ({ctx.brand_slug}.csv)",
+                                filename=f"{ctx.brand_slug}.csv",
+                                row_count=len(demo_result.rows),
+                                loaded_at_utc=utc_timestamp_label(),
+                            ),
+                        )
+                        st.toast(f"Loaded {len(demo_result.rows)} synthetic {theme.display_name} demo posts.")
                         st.rerun()
                     else:
                         st.error("Bundled demo CSV failed validation.")
@@ -215,6 +236,7 @@ def main() -> None:
         memory_status=memory_status,
         reflection=reflection,
     )
+    render_provenance_banner(provenance)
 
     tab_strategist, tab_dashboard, tab_upload = st.tabs([
         "1. Strategist & Memory",
@@ -281,12 +303,24 @@ def main() -> None:
 
     with tab_upload:
         st.subheader(f"CSV Upload & Validation · {theme.display_name}")
+        if retain_status is not None:
+            if retain_status.ok:
+                st.success(retain_status.message)
+            else:
+                st.warning(retain_status.message)
+
         with st.expander("Required CSV Schema & Guardrails", expanded=False):
             st.write(f"**Required columns:** {', '.join(REQUIRED_COLUMNS)}")
             st.write(f"**Optional columns:** {', '.join(OPTIONAL_COLUMNS)}")
             st.write(f"**Allowed platforms:** {', '.join(sorted(ALLOWED_PLATFORMS))}")
             st.write(f"**Limits:** {MAX_CSV_BYTES:,} bytes max, {MAX_ROWS:,} rows max.")
             st.caption("Any CSV brand_id column is only checked against the active workspace; it never selects a bank.")
+            st.download_button(
+                "Download CSV Template",
+                data=build_csv_template(),
+                file_name="content_template.csv",
+                mime="text/csv",
+            )
 
         uploaded = st.file_uploader(
             "Upload brand content CSV",
@@ -301,18 +335,43 @@ def main() -> None:
                 uploaded.getvalue(),
                 uploaded.name,
             )
-            st.session_state[BRAND_VALIDATION][(ctx.agency_id, ctx.brand_slug)] = validation
+            set_brand_validation(st.session_state, ctx.agency_id, ctx.brand_slug, validation)
             render_validation_report(validation)
 
             if validation.ok and validation.rows:
+                uploaded_provenance = DataProvenance(
+                    kind="uploaded_csv",
+                    label=f"Uploaded Client CSV: {uploaded.name}",
+                    filename=uploaded.name,
+                    row_count=len(validation.rows),
+                    loaded_at_utc=utc_timestamp_label(),
+                )
                 col_load, col_retain = st.columns(2)
                 if col_load.button("Use in Dashboard Only", use_container_width=True):
-                    set_brand_posts(st.session_state, ctx.agency_id, ctx.brand_slug, validation.rows)
-                    st.toast(f"Loaded {len(validation.rows)} posts into {theme.display_name} workspace.")
+                    set_brand_posts(
+                        st.session_state,
+                        ctx.agency_id,
+                        ctx.brand_slug,
+                        validation.rows,
+                        provenance=uploaded_provenance,
+                    )
+                    set_brand_retain_status(
+                        st.session_state,
+                        ctx.agency_id,
+                        ctx.brand_slug,
+                        ok=True,
+                        message=f"Loaded {len(validation.rows)} posts from {uploaded.name} into the {theme.display_name} dashboard (not retained to Hindsight).",
+                    )
                     st.rerun()
 
                 if col_retain.button("Use & Retain to Hindsight", type="primary", use_container_width=True):
-                    set_brand_posts(st.session_state, ctx.agency_id, ctx.brand_slug, validation.rows)
+                    set_brand_posts(
+                        st.session_state,
+                        ctx.agency_id,
+                        ctx.brand_slug,
+                        validation.rows,
+                        provenance=uploaded_provenance,
+                    )
                     with st.spinner("Retaining validated posts and metric summaries to Hindsight..."):
                         try:
                             n_posts, n_summaries = retain_validated_posts(
@@ -323,13 +382,30 @@ def main() -> None:
                                 settings=settings,
                                 activity=activity_log,
                             )
-                            st.success(
-                                f"Retained {n_posts} posts and {n_summaries} metric summaries to {theme.display_name} memory."
+                            set_brand_retain_status(
+                                st.session_state,
+                                ctx.agency_id,
+                                ctx.brand_slug,
+                                ok=True,
+                                message=(
+                                    f"Retained {n_posts} posts and {n_summaries} metric summaries from "
+                                    f"{uploaded.name} to {theme.display_name} memory. Note: Hindsight "
+                                    "extraction and indexing run asynchronously and may take a few seconds "
+                                    "before appearing in Recall or Reflection."
+                                ),
                             )
                         except (MemoryUnavailable, BrandAccessError, PermissionError) as exc:
-                            st.warning(
-                                f"Posts are loaded in the dashboard, but Hindsight retain did not complete: {exc}"
+                            set_brand_retain_status(
+                                st.session_state,
+                                ctx.agency_id,
+                                ctx.brand_slug,
+                                ok=False,
+                                message=(
+                                    f"Posts from {uploaded.name} are loaded in the dashboard, "
+                                    f"but Hindsight retain did not complete: {exc}"
+                                ),
                             )
+                    st.rerun()
 
 
 if __name__ == "__main__":

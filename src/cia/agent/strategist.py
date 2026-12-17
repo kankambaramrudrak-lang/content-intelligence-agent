@@ -23,6 +23,12 @@ _RECALL_QUERIES = (
     "brand topics covered content formats posts captions content gaps",
     "brand performance engagement metrics accepted rejected feedback patterns",
 )
+_MAX_RECALL_QUESTION_CHARS = 500
+_MAX_RECALL_TOPICS = 5
+_MAX_RECALL_TOPIC_CHARS = 60
+_MAX_CONTEXT_RECALL_QUERY_CHARS = 1_000
+_MAX_MEMORY_FACTS = 6
+_CONTEXT_MEMORY_RESERVE = 3
 _AREAS = frozenset(("topic", "format", "voice", "gap"))
 _PERFORMANCE_CLAIM = re.compile(
     r"(?i)(?:\b\d+(?:[.,]\d+)?\s*(?:%|percent\b|x\b|times\b)|"
@@ -100,7 +106,7 @@ class Strategist:
                 raise StrategistInputError("A post does not belong to the selected brand workspace.")
 
         evidence, history_status = _history_evidence(rows)
-        memories, memory_status = self._recall(ctx)
+        memories, memory_status = self._recall(ctx, request=request, posts=rows)
         evidence.extend(memories)
         limitations = _limitations(rows, evidence, memory_status, history_status)
         if len(request) > 1_200:
@@ -129,12 +135,22 @@ class Strategist:
             limitations=tuple(dict.fromkeys(limitations)),
         )
 
-    def _recall(self, ctx: BrandContext) -> tuple[list[EvidenceFact], str]:
+    def _recall(
+        self,
+        ctx: BrandContext,
+        *,
+        request: str,
+        posts: list[PostRecord],
+    ) -> tuple[list[EvidenceFact], str]:
         active_tag = f"brand:{ctx.brand_id}"
-        seen: set[str] = set()
-        facts: list[EvidenceFact] = []
+        generic_seen: set[str] = set()
+        context_seen: set[str] = set()
+        generic_candidates: list[tuple[str, str]] = []
+        context_candidates: list[tuple[str, str]] = []
         failures = 0
-        for query in _RECALL_QUERIES:
+        context_query = _context_recall_query(request, posts)
+        queries = (*_RECALL_QUERIES, context_query)
+        for query_index, query in enumerate(queries):
             try:
                 items = self._memory.recall(ctx, query, max_items=8, budget="low")
             except MemoryUnavailable:
@@ -146,24 +162,50 @@ class Strategist:
                 if not isinstance(item, MemoryItem) or not item.tags or active_tag not in item.tags:
                     continue
                 source_id = item.id
-                if source_id in seen or not item.text:
+                is_context_result = query_index == len(queries) - 1
+                bucket_seen = context_seen if is_context_result else generic_seen
+                if source_id in bucket_seen or not item.text:
                     continue
-                seen.add(source_id)
                 statement = redact_untrusted_text(item.text, max_chars=400)
                 if not statement:
                     continue
-                facts.append(EvidenceFact(
-                    id=f"H{len(facts) + 1:02d}",
-                    source="hindsight memory",
-                    statement=statement,
-                    source_id=source_id,
-                ))
-                if len(facts) == 6:
-                    break
-            if len(facts) == 6:
-                break
+                bucket_seen.add(source_id)
+                candidate = (source_id, statement)
+                if is_context_result:
+                    context_candidates.append(candidate)
+                else:
+                    generic_candidates.append(candidate)
 
-        if failures == len(_RECALL_QUERIES):
+        # Keep a few slots for the question-specific search so generic results
+        # cannot crowd out memories that directly match the user's request.
+        context_first = context_candidates[:_CONTEXT_MEMORY_RESERVE]
+        generic_slots = _MAX_MEMORY_FACTS - len(context_first)
+        selected = list(context_first)
+        selected_ids = {source_id for source_id, _statement in selected}
+        for candidate in generic_candidates:
+            if len(selected) - len(context_first) >= generic_slots:
+                break
+            if candidate[0] not in selected_ids:
+                selected.append(candidate)
+                selected_ids.add(candidate[0])
+        if len(selected) < _MAX_MEMORY_FACTS:
+            for candidate in context_candidates[len(context_first):]:
+                if candidate[0] not in selected_ids:
+                    selected.append(candidate)
+                    selected_ids.add(candidate[0])
+                if len(selected) == _MAX_MEMORY_FACTS:
+                    break
+        facts = [
+            EvidenceFact(
+                id=f"H{index:02d}",
+                source="hindsight memory",
+                statement=statement,
+                source_id=source_id,
+            )
+            for index, (source_id, statement) in enumerate(selected, start=1)
+        ]
+
+        if failures == len(queries):
             status = "unavailable"
         elif failures:
             status = "partial"
@@ -172,6 +214,29 @@ class Strategist:
         else:
             status = "empty"
         return facts, status
+
+
+def _context_recall_query(request: str, posts: list[PostRecord]) -> str:
+    """Add only a bounded question and sanitized topic labels to one retrieval query."""
+    question = redact_untrusted_text(request, max_chars=_MAX_RECALL_QUESTION_CHARS).strip()
+    topic_labels: dict[str, str] = {}
+    topic_counts: Counter[str] = Counter()
+    for post in posts:
+        if not isinstance(post.topic, str) or not post.topic.strip():
+            continue
+        label = redact_untrusted_text(post.topic.strip(), max_chars=_MAX_RECALL_TOPIC_CHARS).strip()
+        if not label:
+            continue
+        key = label.casefold()
+        topic_labels.setdefault(key, label)
+        topic_counts[key] += 1
+
+    selected_topics = [
+        topic_labels[key] for key, _count in topic_counts.most_common(_MAX_RECALL_TOPICS)
+    ]
+    topics = ", ".join(selected_topics) if selected_topics else "(none supplied)"
+    query = f"Current strategy question: {question}\nValidated dataset topics: {topics}"
+    return query[:_MAX_CONTEXT_RECALL_QUERY_CHARS]
 
 
 def _safe_label(value: str, *, max_chars: int = 80) -> str:

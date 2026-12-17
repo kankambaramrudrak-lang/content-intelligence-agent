@@ -11,7 +11,7 @@ from cia.agent.strategist import Strategist, StrategistResult
 from cia.brands import BrandContext, Registry
 from cia.config import Settings
 from cia.data.metrics import calculate_metrics, summarize_performance
-from cia.data.schema import PostRecord, ValidationResult
+from cia.data.schema import OPTIONAL_COLUMNS, PostRecord, REQUIRED_COLUMNS, ValidationResult
 from cia.data.validate import validate_csv
 from cia.memory.activity import ActivityLog
 from cia.memory.formatters import format_metric_memory, format_post_memory
@@ -51,6 +51,29 @@ def resolve_brand_context(
 
 def has_bundled_demo(brand_slug: str, *, data_dir: Path = DEFAULT_DEMO_DIR) -> bool:
     return (data_dir / f"{brand_slug}.csv").is_file()
+
+
+def build_csv_template() -> str:
+    """Return a schema-valid CSV template built from REQUIRED_COLUMNS and OPTIONAL_COLUMNS."""
+    columns = (*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS)
+    header = ",".join(columns)
+    sample_values = {
+        "post_id": "client-post-001",
+        "platform": "linkedin",
+        "published_date": "2026-03-01",
+        "caption": "Customer onboarding lesson: concise checklist for teams.",
+        "content_format": "carousel",
+        "topic": "onboarding",
+        "impressions": "1500",
+        "likes": "60",
+        "comments": "12",
+        "shares": "8",
+        "saves": "10",
+        "clicks": "45",
+        "engagement_rate": "",
+    }
+    row = ",".join(sample_values[col] for col in columns)
+    return f"{header}\n{row}\n"
 
 
 def load_bundled_demo(
