@@ -1,0 +1,12 @@
+# secrets
+.env
+.env.*
+!.env.example
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# local data and evidence that may contain private output
+data/private/
+docs/evidence/*.raw.txt
