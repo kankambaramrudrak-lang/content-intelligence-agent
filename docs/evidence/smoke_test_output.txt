@@ -1,0 +1,40 @@
+python 3.11.9
+hindsight-client 1.3.2, groq 1.7.0
+HINDSIGHT_BASE_URL host: api.hindsight.ai
+
+[1] create_bank x2
+  created smoke-a-a66c3580: BankProfileResponse
+  created smoke-b-a66c3580: BankProfileResponse
+
+[2] retain (one fact per bank, tagged)
+  retain A: success=True items=1 async=False
+  retain B: success=True items=1 async=False
+
+[3] recall from bank A (poll up to ~60s: extraction may take time)
+  result id=b94632a2-73f4-4118-bb16-5d3077874635 type=world tags=['brand:alpha', 'kind:post']
+    text: Brand Alpha posts customer-story carousels on LinkedIn. | Where: LinkedIn | Involving: Brand Alpha
+  result id=146eafb5-bf92-43e4-9c5d-0361485edb0d type=observation tags=['brand:alpha', 'kind:post']
+    text: Brand Alpha posts customer-story carousels on LinkedIn.
+  result id=731d46e8-b22a-471b-be15-e14e81f3f8b1 type=world tags=['brand:alpha', 'kind:post']
+    text: The reference code for Brand Alpha's LinkedIn content is CANARY-ALPHA-a66c3580. | Involving: Brand Alpha
+
+[4] isolation: bank A recall must NOT contain Beta's canary; bank B must NOT contain Alpha's
+  bank A leaked Beta canary: False
+  bank B leaked Alpha canary: False
+
+[5] reflect on bank A
+  response type: ReflectResponse; fields: text, based_on, structured_output, usage
+  text: Based on the available information, the marketing content pattern for **Brand Alpha** is primarily focused on **LinkedIn**. The brand utilizes a specific format for its outreach, consistently publishing **customer-story carousels**.
+
+Additionally, there is an established tracking mechanism for this content: all LinkedIn assets are associated with the reference code **CANARY-ALPHA-a66c3580**.
+
+[6] Groq: list models, then one chat call
+  models visible to this key (11): ['allam-2-7b', 'canopylabs/orpheus-arabic-saudi', 'canopylabs/orpheus-v1-english', 'meta-llama/llama-prompt-guard-2-22m', 'meta-llama/llama-prompt-guard-2-86m', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'openai/gpt-oss-safeguard-20b', 'qwen/qwen3.8-27b', 'whisper-large-v3', 'whisper-large-v3-turbo']
+  diagnostics: finish_reason='stop'; content_len=7; reasoning_len=33; completion_tokens=22; content='groq-ok'
+  reply: 'groq-ok'
+
+[7] cleanup: delete smoke banks
+  deleted smoke-a-a66c3580
+  deleted smoke-b-a66c3580
+
+SMOKE TEST PASSED

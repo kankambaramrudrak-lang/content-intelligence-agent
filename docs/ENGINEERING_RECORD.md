@@ -144,3 +144,33 @@ Still UNVERIFIED, to be tested in Step 2 against live Hindsight:
 
 ### 14g. Open blocker carried forward
 Band AI desktop requirement text is still not supplied (section 11). It does not block Step 2 (memory layer) but must be resolved before the UI stage, because it may change what we build.
+
+## 15. H3 Data Foundation
+
+### Decisions
+- Added `pandas==3.1.2`, verified on the official PyPI project page for Python 3.11 and Windows CPython 3.11; installed in the project environment. The resolver installed `numpy==2.4.6` as its dependency. No other dependency was added.
+- CSV input is capped at 5,000,000 bytes, 5,000 nonblank data rows, and 5,000 caption characters. Required columns and allowed platform names follow PLAN.md section 8. A CSV `brand_id` can only be checked against the server-selected `BrandContext`; it never selects a Hindsight bank.
+- Numeric blanks remain `None`. A computed engagement rate uses known likes, comments, shares, and saves when saves are present; when saves are unknown, the field stays unknown and is not filled with zero. A supplied rate is used only if the raw values do not permit recomputation and impressions are positive; zero or missing impressions produce no rate. CTR remains separate. Comparisons group by both assigned brand ID and platform and need at least five known rates; rows without a server-assigned brand ID are excluded and marked unavailable, and a zero median produces no normalized result.
+- Captions are control-character-cleaned, length-capped, and checked for common instruction-like phrases. Phrase flags are warnings, not proof that a caption is safe. Only validated `PostRecord` objects are accepted by the memory formatter; seed data is the checked-in synthetic CSV set.
+- `scripts/seed_demo.py` resolves the three approved GrowthCraft brand contexts and writes through `MemoryStore`. SDK calls remain confined to `src/cia/memory/store.py`.
+- Demo rows are deterministic and fictional. Planted formats are SaaS customer-story carousel, Fitness transformation Reel, and Fashion behind-the-scenes Reel, each contrasted with weaker formats and paired with a frequently used topic.
+
+### Verification (Windows, 2026-12-17)
+- After the read-only quality-audit fixes, offline command `.venv\Scripts\python.exe -m pytest -q` — **78 passed, 2 skipped** in 6.90 seconds. The skipped tests are the opt-in live checks.
+- After the same fixes, live command `RUN_LIVE=1` with `.venv\Scripts\python.exe -m pytest -q -m live -s` — **2 passed, 78 deselected** in 102.67 seconds. The Step 2 live isolation test recalled its three canaries and passed all six ordered pairs. The H3 live test seeded 30 posts and 6 summaries in each of SaaS, Fitness, and Fashion; own-brand recalls returned 8 items per brand; all six ordered cross-brand probe checks passed. Temporary banks were deleted (3/3) and the client was closed.
+- Captured live output: `docs/evidence/h3_seed_live.txt`. It records counts and pass/fail observations without API key values, bank IDs, or raw captions.
+- Source boundary check: `rg -n "hindsight_client" src` points only to `src/cia/memory/store.py`.
+
+### Audit corrections
+- An independent audit found that rows with no `brand_id` were grouped under a shared `None` key. Comparative metrics now skip those rows, expose a `comparison_status`, and return no summaries unless the data has a nonblank server-assigned brand ID. The validator rejects invalid explicit server IDs and continues to ignore CSV IDs for assignment.
+- Added regression coverage combining the unscoped SaaS and Fitness CSVs, ensuring missing IDs cannot create a baseline. Added malformed-body CSV parser coverage and explicit positive CTR, zero/missing impressions, computed five-post threshold (including an attempted lower override), and cross-brand/platform baseline tests.
+
+### Limits and open work
+- The caption phrase matcher is heuristic and does not make imported text trustworthy. H3 does not send imported uploads to Hindsight; the seed command accepts only the bundled demo files.
+- Live checks prove the current test data and Hindsight configuration used on 2026-12-17; they are not a production audit. Demo agency passwords remain demo-grade as documented in Step 2.
+- Gitleaks 8.29.1 raw workspace scan (recorded from the H3 security check): 2 `generic-api-key` findings in ignored local `.env`, plus 7 findings in ignored `.venv` dependency test/support files. The two `.env` matches (lines 4 and 6) contain populated, high-entropy values and appear to be actual credentials rather than placeholders; values were inspected only in memory and never printed. They were not sent to a provider to validate them.
+- Gitleaks source/history results are separate from the raw workspace scan: a project-source snapshot excluding `.env`, `.venv`, `data/private/`, and `.git` had 0 findings; the all-refs history scan covered 2 reachable commits and had 0 findings. Scan reports were redacted; no values were printed.
+- Dependency audit follow-up (2026-12-17): installed the requested `python-dotenv==1.2.2` into the existing Python 3.11.9 venv and updated `requirements.txt`. Official PyPI metadata says Python `>=3.10` and lists Python 3.11. The installed `load_dotenv` signature matches the previous version; existing calls were unchanged. Command `uv tool run --python 3.11 --from pip-audit pip-audit --requirement requirements.txt` → `No known vulnerabilities found` (exit 0).
+- Offline regression check after the dependency update: `.venv\Scripts\python.exe -m pytest -q --basetemp data/private/pytest-temp\run` with `TEMP` and `TMP` set to `data/private/pytest-temp` → `78 passed, 2 skipped in 5.85s`. The first default-temp run hit sandbox `PermissionError` failures during Windows atomic file replacement; rerunning with the ignored workspace temp directory passed.
+- These scans and tests are point-in-time checks, not a formal audit. Keep `.env` ignored; do not copy or display its local credential values.
+- H3 is complete for its scope. Do not begin H4/UI work until separately requested; no files were committed as part of this work.

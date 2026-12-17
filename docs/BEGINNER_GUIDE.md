@@ -43,4 +43,16 @@ Where: `max_completion_tokens` and `reasoning_effort` in `scripts/smoke_test.py`
 A network client keeps a connection open so repeat requests are fast. When the program ends, you must close it, like hanging up a phone. Otherwise Python warns "Unclosed client session". We close the Hindsight client explicitly instead of hiding the warning.
 Where: `_cleanup` (an `ExitStack`) in `scripts/smoke_test.py`.
 
+## 10. Validating posts and calculating metrics
+A CSV is a table saved as text. Before using one, the validator checks its name, encoding, columns, row lengths, dates, numbers, and size. It reports row numbers so a person can find a bad cell. Captions are imported text, so the code removes control characters and flags a few instruction-like phrases; those flags are warnings, not a guarantee.
+
+Blank metrics stay unknown. For example, an empty saves cell stays `None`, which means “we do not know.” It is not the same as zero saves. Click-through rate uses clicks divided by impressions and remains separate from engagement rate. Format comparisons use only posts from the same brand and platform, and need at least five known rates.
+
+Where: `src/cia/data/validate.py`, `src/cia/data/metrics.py`, and `src/cia/data/sanitize.py`.
+
+## 11. Synthetic demo data and brand-scoped seeding
+Synthetic data is made-up data used to exercise the project without importing real client posts. The generator uses a fixed seed, so running it again produces the same examples and planted patterns. The seed script asks the registry for a `BrandContext` for each brand; that server-created context selects the memory bank. A `brand_id` written inside a CSV cannot choose where content is stored.
+
+Where: `demo_data/generate_demo_data.py`, the three CSV files in `demo_data/`, and `scripts/seed_demo.py`. Hindsight calls still go through `MemoryStore` in `src/cia/memory/store.py`.
+
 Coming later (written after the code exists): LLMs, prompts and context windows, tokens, embeddings and vector search, agents, JSON, frontend/backend, Streamlit, isolation, testing.

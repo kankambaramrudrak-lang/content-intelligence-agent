@@ -1,0 +1,16 @@
+create_bank twice on same id: second call succeeded=True
+own canary recall saas: results=1, literal_canary_found=True
+own canary recall fitness: results=1, literal_canary_found=True
+own canary recall retail: results=1, literal_canary_found=True
+seconds until own canary recallable: {'saas': 1.89, 'fitness': 1.05, 'retail': 1.45}
+ordered cross-brand pairs passed: 6/6
+cross-agency registry check passed
+wrong-tag result counts for strict modes: {'any_strict': 0, 'all_strict': 0}
+.live demo seeding: saas=30 posts/6 summaries, fitness=30 posts/6 summaries, fashion=30 posts/6 summaries
+live own-brand recall saas: 8 results, 1.6s
+live own-brand recall fitness: 8 results, 1.7s
+live own-brand recall fashion: 8 results, 1.3s
+live ordered cross-brand recall checks passed: 6/6
+live temporary banks deleted: 3/3; client closed
+.
+2 passed, 78 deselected in 102.67s (0:01:42)
