@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +14,24 @@ from hindsight_client import Hindsight
 from cia.brands import BrandContext
 from cia.config import Settings, get_settings
 from cia.memory.activity import ActivityLog, new_event
+
+
+logger = logging.getLogger("cia.memory.store")
+_URL_RE = re.compile(r"https?://\S+", re.I)
+_TOKEN_RE = re.compile(r"\b(?:hsk|gsk|sk)-[A-Za-z0-9_-]+\b|\b(?:hsk|gsk)_[A-Za-z0-9_-]+\b")
+_SECRET_KV_RE = re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|authorization|bearer|password|secret)\s*[:=]\s*\S+")
+
+
+def _safe_error_summary(exc: BaseException) -> str:
+    """Return a short, credential-free exception summary for server terminal logs."""
+    raw = str(exc)
+    if not raw:
+        return "(no message)"
+    cleaned = _URL_RE.sub("[url omitted]", raw)
+    cleaned = _TOKEN_RE.sub("[redacted]", cleaned)
+    cleaned = _SECRET_KV_RE.sub(r"\1=[redacted]", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned[:240]
 
 
 class MemoryUnavailable(RuntimeError):
@@ -104,7 +124,13 @@ class MemoryStore:
                 name=f"{ctx.agency_id} {ctx.brand_slug}",
                 mission=mission or "Remember this brand's content history and preferences.",
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Hindsight bank setup failed for brand=%s: %s: %s",
+                ctx.brand_id,
+                type(exc).__name__,
+                _safe_error_summary(exc),
+            )
             self._event(ctx, "bank", "Bank setup failed", ok=False)
             raise MemoryUnavailable() from None
         self._event(ctx, "bank", "Brand memory bank ready")
@@ -133,7 +159,14 @@ class MemoryStore:
             )
             if not response.success:
                 raise RuntimeError("Write was not accepted")
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Hindsight retain failed for brand=%s kind=%s: %s: %s",
+                ctx.brand_id,
+                kind,
+                type(exc).__name__,
+                _safe_error_summary(exc),
+            )
             self._event(ctx, "retain", "Memory retain failed", ok=False, detail={"kind": kind})
             raise MemoryUnavailable() from None
         self._event(ctx, "retain", "Memory retained", count=getattr(response, "items_count", 1), detail={"kind": kind})
@@ -154,7 +187,14 @@ class MemoryStore:
             if not response.success:
                 raise RuntimeError("Write was not accepted")
             count = int(getattr(response, "items_count", len(items)))
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Hindsight retain_batch failed for brand=%s kind=%s: %s: %s",
+                ctx.brand_id,
+                kind,
+                type(exc).__name__,
+                _safe_error_summary(exc),
+            )
             self._event(ctx, "retain", "Memory batch retain failed", count=len(items), ok=False, detail={"kind": kind})
             raise MemoryUnavailable() from None
         self._event(ctx, "retain", "Memory batch retained", count=count, detail={"kind": kind})
@@ -167,6 +207,8 @@ class MemoryStore:
         max_items = max(0, min(int(max_items), 8))
         active_tag = f"brand:{ctx.brand_id}"
         response = None
+        last_exc: Exception | None = None
+        ensured_bank = False
         for attempt in range(2):
             try:
                 response = self._get_client().recall(
@@ -178,10 +220,22 @@ class MemoryStore:
                     tags_match="all_strict",
                 )
                 break
-            except Exception:
+            except Exception as exc:
+                last_exc = exc
+                if getattr(exc, "status", None) == 404 and not ensured_bank:
+                    ensured_bank = True
+                    self.ensure_bank(ctx)
+                    continue
                 if attempt == 0:
                     time.sleep(0.1)
         if response is None:
+            if last_exc is not None:
+                logger.warning(
+                    "Hindsight recall failed for brand=%s: %s: %s",
+                    ctx.brand_id,
+                    type(last_exc).__name__,
+                    _safe_error_summary(last_exc),
+                )
             self._event(ctx, "recall", "Memory recall failed", ok=False)
             raise MemoryUnavailable() from None
 
@@ -212,6 +266,8 @@ class MemoryStore:
     def reflect(self, ctx: BrandContext, query: str, *, budget: str = "low") -> ReflectResult:
         self._require_context(ctx)
         response = None
+        last_exc: Exception | None = None
+        ensured_bank = False
         for attempt in range(2):
             try:
                 response = self._get_client().reflect(
@@ -222,10 +278,22 @@ class MemoryStore:
                     tags_match="all_strict",
                 )
                 break
-            except Exception:
+            except Exception as exc:
+                last_exc = exc
+                if getattr(exc, "status", None) == 404 and not ensured_bank:
+                    ensured_bank = True
+                    self.ensure_bank(ctx)
+                    continue
                 if attempt == 0:
                     time.sleep(0.1)
         if response is None:
+            if last_exc is not None:
+                logger.warning(
+                    "Hindsight reflect failed for brand=%s: %s: %s",
+                    ctx.brand_id,
+                    type(last_exc).__name__,
+                    _safe_error_summary(last_exc),
+                )
             self._event(ctx, "reflect", "Memory reflection failed", ok=False)
             raise MemoryUnavailable() from None
         based_on = getattr(response, "based_on", None)
@@ -243,7 +311,13 @@ class MemoryStore:
         self._require_context(ctx)
         try:
             self._get_client().delete_bank(bank_id=ctx.bank_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Hindsight delete_bank failed for brand=%s: %s: %s",
+                ctx.brand_id,
+                type(exc).__name__,
+                _safe_error_summary(exc),
+            )
             self._event(ctx, "bank", "Bank cleanup failed", ok=False)
             raise MemoryUnavailable() from None
         self._event(ctx, "bank", "Brand memory bank deleted")

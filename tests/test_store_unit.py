@@ -187,3 +187,57 @@ def test_activity_event_summary_omits_urls_and_redacts_key_prefixes(brand):
     key_event = new_event(brand.brand_id, "security", "Request failed with hsk_super-secret-value")
     assert url_event.summary == "[url omitted]"
     assert "hsk_super-secret-value" not in key_event.summary
+
+
+def test_store_logs_sanitized_diagnostic_warning_on_recall_and_reflect_failure(tmp_path, brand, caplog):
+    store, fake, _ = make_store(tmp_path, brand)
+    fake.failures["recall"] = 2
+    fake.failures["reflect"] = 2
+
+    with caplog.at_level("WARNING", logger="cia.memory.store"):
+        with pytest.raises(MemoryUnavailable):
+            store.recall(brand, "sensitive query")
+        with pytest.raises(MemoryUnavailable):
+            store.reflect(brand, "sensitive reflect query")
+
+    messages = "\n".join(record.getMessage() for record in caplog.records)
+    assert "Hindsight recall failed for brand=growthcraft-saas: RuntimeError:" in messages
+    assert "Hindsight reflect failed for brand=growthcraft-saas: RuntimeError:" in messages
+    assert "[url omitted]" in messages
+    assert "test-hindsight-key-value" not in messages
+    assert "sensitive query" not in messages
+    assert "sensitive reflect query" not in messages
+    assert brand.bank_id not in messages
+
+
+def test_recall_and_reflect_create_missing_bank_on_404_and_retry(tmp_path, brand):
+    class _NotFound(RuntimeError):
+        status = 404
+
+    store, fake, _ = make_store(tmp_path, brand)
+    original_recall = fake.recall
+    original_reflect = fake.reflect
+    recall_attempts = 0
+    reflect_attempts = 0
+
+    def recall_once_missing(**kwargs):
+        nonlocal recall_attempts
+        recall_attempts += 1
+        if recall_attempts == 1:
+            raise _NotFound("Bank not found")
+        return original_recall(**kwargs)
+
+    def reflect_once_missing(**kwargs):
+        nonlocal reflect_attempts
+        reflect_attempts += 1
+        if reflect_attempts == 1:
+            raise _NotFound("Bank not found")
+        return original_reflect(**kwargs)
+
+    fake.recall = recall_once_missing
+    fake.reflect = reflect_once_missing
+
+    assert store.recall(brand, "voice") == []
+    refl = store.reflect(brand, "patterns")
+    assert refl.ok
+    assert len(fake.calls["create_bank"]) == 2
