@@ -19,3 +19,8 @@
 - Did: added CSV validation, metrics, caption checks, deterministic SaaS/Fitness/Fashion examples, and MemoryStore-based demo seeding; fixed unscoped metrics so missing brand IDs cannot share a comparison baseline.
 - Checked: offline pytest → 78 passed, 2 skipped in 6.90s; live Hindsight pytest → 2 passed, 78 deselected in 102.67s, including three-brand seed/recall and six isolation checks. Output is in `docs/evidence/h3_seed_live.txt`.
 - Next: H3 fixes are implemented; no H4/UI work or commit was started. Updated the pin to python-dotenv 1.2.2; pip-audit reported no known vulnerabilities, and offline pytest reported 78 passed, 2 skipped. Gitleaks source/history results remain separate from raw workspace findings; raw .env matches were classified as likely populated credentials without printing values.
+
+## 2026-12-17 H4 Groq Content Strategist
+- Did: added a fixed brand-scoped strategist using H3 metrics and validated rows, strict MemoryStore recall, bounded untrusted prompt data, and Groq JSON with checked evidence IDs and labeled assumptions.
+- Checked: offline pytest → 96 passed, 3 skipped, including malformed recommendation-area rejection; live Hindsight/Groq pytest → 3 passed, 94 deselected; focused H4 live check → 1 passed before the final parser-validation-only adjustment. The final focused rerun timed out at 180 seconds during local Windows asyncio socket initialization inside Hindsight SDK bank creation, before any provider request. Temporary test banks were deleted in successful runs; `pip-audit` reported no known vulnerabilities and `git diff --check` passed.
+- Next: H4 backend is complete. The H5 caller must resolve `BrandContext` through the registry; no UI or H5 functionality was added.
